@@ -24,6 +24,8 @@ interface IRVEPointsCacheState {
   response?: CachedResponse;
   refreshPromise?: Promise<CachedResponse>;
   timer?: ReturnType<typeof setInterval>;
+  lastRefreshAttemptAt?: number;
+  lastRefreshError?: unknown;
 }
 
 const globalCache = globalThis as typeof globalThis & {
@@ -37,9 +39,9 @@ function toArrayBuffer(buffer: Buffer): ArrayBuffer {
 }
 
 export function getIRVEPointsRefreshIntervalSeconds() {
-  const parsed = Number.parseInt(process.env.PARQUET_REFRESH_INTERVAL_SECONDS ?? "", 10);
+  const parsed = Number(process.env.IRVE_REFRESH_INTERVAL_SECONDS);
 
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_REFRESH_INTERVAL_SECONDS;
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_REFRESH_INTERVAL_SECONDS;
 }
 
 function getRefreshIntervalMs() {
@@ -59,6 +61,12 @@ async function refreshCache() {
     return state.refreshPromise;
   }
 
+  if (state.lastRefreshAttemptAt != null && Date.now() - state.lastRefreshAttemptAt < getRefreshIntervalMs()) {
+    if (state.response) return state.response;
+    throw state.lastRefreshError;
+  }
+
+  state.lastRefreshAttemptAt = Date.now();
   state.refreshPromise = loadIRVEDataset()
     .then(({ stations, stationsByKey }) => {
       const loadedAt = Date.now();
@@ -90,6 +98,10 @@ async function refreshCache() {
 
       return response;
     })
+    .catch((error: unknown) => {
+      state.lastRefreshError = error;
+      throw error;
+    })
     .finally(() => {
       state.refreshPromise = undefined;
     });
@@ -111,11 +123,7 @@ function ensureRefreshTimer() {
   state.timer.unref?.();
 }
 
-interface GetCachedIRVEPointsResponseOptions {
-  refreshStale?: boolean;
-}
-
-export async function getCachedIRVEPointsResponse(options: GetCachedIRVEPointsResponseOptions = {}) {
+export async function getCachedIRVEPointsResponse() {
   ensureRefreshTimer();
 
   if (!state.response) {
@@ -123,14 +131,6 @@ export async function getCachedIRVEPointsResponse(options: GetCachedIRVEPointsRe
   }
 
   if (Date.now() - state.response.loadedAt >= getRefreshIntervalMs()) {
-    if (options.refreshStale) {
-      return refreshCache().catch((error: unknown) => {
-        console.error("Failed to refresh stale IRVE points cache", error);
-
-        return state.response as CachedResponse;
-      });
-    }
-
     void refreshCache().catch((error: unknown) => {
       console.error("Failed to refresh stale IRVE points cache", error);
     });
