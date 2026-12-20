@@ -1,7 +1,6 @@
 import "server-only";
 
 import { createHash } from "node:crypto";
-import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 import { loadIRVEDataset } from "@/lib/irve/server/dataset";
 import { jsonReplacer } from "@/lib/json";
@@ -12,9 +11,7 @@ const DEFAULT_REFRESH_INTERVAL_SECONDS = 300;
 
 interface CachedResponse {
   body: string;
-  brotliBody: ArrayBuffer;
   etag: string;
-  gzipBody: ArrayBuffer;
   loadedAt: number;
   total: number;
   stationsByKey: Map<string, QualichargeEVSEConsolidated>;
@@ -33,10 +30,6 @@ const globalCache = globalThis as typeof globalThis & {
 };
 
 const state = (globalCache.__irvePointsCache ??= {});
-
-function toArrayBuffer(buffer: Buffer): ArrayBuffer {
-  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
-}
 
 export function getIRVEPointsRefreshIntervalSeconds() {
   const parsed = Number(process.env.IRVE_REFRESH_INTERVAL_SECONDS);
@@ -78,22 +71,11 @@ async function refreshCache() {
       const body = JSON.stringify(payload, jsonReplacer);
       const response = {
         body,
-        brotliBody: new ArrayBuffer(0),
         etag: createPointsETag(stations, stations.length),
-        gzipBody: new ArrayBuffer(0),
         loadedAt,
         total: stations.length,
         stationsByKey,
       };
-      response.brotliBody = toArrayBuffer(
-        brotliCompressSync(response.body, {
-          params: {
-            [constants.BROTLI_PARAM_QUALITY]: 4,
-          },
-        })
-      );
-      response.gzipBody = toArrayBuffer(gzipSync(response.body));
-
       state.response = response;
 
       return response;
